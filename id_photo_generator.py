@@ -45,41 +45,57 @@ class ImageCanvas(QLabel):
         self.setMouseTracking(True)
         
     def load_image(self, file_path):
-        self.original_image = cv2.imread(file_path)
-        if self.original_image is None:
+        try:
+            img_array = np.fromfile(file_path, dtype=np.uint8)
+            self.original_image = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
+            
+            if self.original_image is None:
+                return False
+            
+            self.original_image = cv2.cvtColor(self.original_image, cv2.COLOR_BGR2RGB)
+            height, width = self.original_image.shape[:2]
+            self.mask = np.ones((height, width), dtype=np.uint8) * 255
+            
+            QTimer.singleShot(50, self.update_display)
+            return True
+        except Exception as e:
+            print(f"加载图片失败: {e}")
             return False
-        
-        self.original_image = cv2.cvtColor(self.original_image, cv2.COLOR_BGR2RGB)
-        height, width = self.original_image.shape[:2]
-        self.mask = np.ones((height, width), dtype=np.uint8) * 255
-        
-        self.update_display()
-        return True
     
     def update_display(self):
         if self.original_image is None:
             return
         
         result = self.apply_mask()
+        if result is None:
+            return
         
         canvas_size = self.size()
+        min_size = self.minimumSize()
+        
+        canvas_w = max(canvas_size.width(), min_size.width(), 100)
+        canvas_h = max(canvas_size.height(), min_size.height(), 100)
+        
         img_height, img_width = result.shape[:2]
         
-        scale_x = canvas_size.width() / img_width
-        scale_y = canvas_size.height() / img_height
+        scale_x = canvas_w / img_width
+        scale_y = canvas_h / img_height
         self.scale_factor = min(scale_x, scale_y, 1.0)
         
-        new_width = int(img_width * self.scale_factor)
-        new_height = int(img_height * self.scale_factor)
+        new_width = max(1, int(img_width * self.scale_factor))
+        new_height = max(1, int(img_height * self.scale_factor))
         
-        self.offset = QPoint((canvas_size.width() - new_width) // 2,
-                             (canvas_size.height() - new_height) // 2)
+        self.offset = QPoint((canvas_w - new_width) // 2,
+                             (canvas_h - new_height) // 2)
         
         display_result = cv2.resize(result, (new_width, new_height))
         
         h, w, ch = display_result.shape
         bytes_per_line = ch * w
+        
         q_image = QImage(display_result.data, w, h, bytes_per_line, QImage.Format_RGB888)
+        q_image = q_image.copy()
+        
         self.setPixmap(QPixmap.fromImage(q_image))
         
         self.image_updated.emit()
