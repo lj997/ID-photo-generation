@@ -8,17 +8,16 @@ from PyQt5.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout,
 from PyQt5.QtGui import QImage, QPixmap, QPainter, QColor, QPen, QCursor, QIcon, QFont
 from PyQt5.QtCore import Qt, QPoint, QRect, pyqtSignal, QSize, QTimer
 
-class ImageCanvas(QLabel):
+class ImageCanvas(QWidget):
     image_updated = pyqtSignal()
     
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setMinimumSize(800, 600)
-        self.setAlignment(Qt.AlignCenter)
         self.setStyleSheet("background-color: #2b2b2b; border: 2px solid #555; border-radius: 4px;")
         
         self.original_image = None
-        self.display_image = None
+        self.current_pixmap = None
         self.mask = None
         self.background_color = (255, 255, 255)
         
@@ -43,31 +42,42 @@ class ImageCanvas(QLabel):
         self.feather_radius = 0
         
         self.setMouseTracking(True)
+        self.setFocusPolicy(Qt.StrongFocus)
         
     def load_image(self, file_path):
         try:
+            print(f"正在加载图片: {file_path}")
             img_array = np.fromfile(file_path, dtype=np.uint8)
             self.original_image = cv2.imdecode(img_array, cv2.IMREAD_COLOR)
             
             if self.original_image is None:
+                print(f"错误: cv2.imdecode 返回 None")
                 return False
+            
+            print(f"图片原始尺寸: {self.original_image.shape}")
             
             self.original_image = cv2.cvtColor(self.original_image, cv2.COLOR_BGR2RGB)
             height, width = self.original_image.shape[:2]
             self.mask = np.ones((height, width), dtype=np.uint8) * 255
             
-            QTimer.singleShot(50, self.update_display)
+            QTimer.singleShot(100, self.update_display)
             return True
         except Exception as e:
             print(f"加载图片失败: {e}")
+            import traceback
+            traceback.print_exc()
             return False
     
     def update_display(self):
         if self.original_image is None:
+            print("update_display: original_image 为 None")
             return
+        
+        print("update_display: 开始更新显示...")
         
         result = self.apply_mask()
         if result is None:
+            print("update_display: apply_mask 返回 None")
             return
         
         canvas_size = self.size()
@@ -75,6 +85,8 @@ class ImageCanvas(QLabel):
         
         canvas_w = max(canvas_size.width(), min_size.width(), 100)
         canvas_h = max(canvas_size.height(), min_size.height(), 100)
+        
+        print(f"画布尺寸: {canvas_w} x {canvas_h}")
         
         img_height, img_width = result.shape[:2]
         
@@ -88,17 +100,47 @@ class ImageCanvas(QLabel):
         self.offset = QPoint((canvas_w - new_width) // 2,
                              (canvas_h - new_height) // 2)
         
+        print(f"缩放后尺寸: {new_width} x {new_height}, 偏移: ({self.offset.x()}, {self.offset.y()})")
+        
         display_result = cv2.resize(result, (new_width, new_height))
         
         h, w, ch = display_result.shape
         bytes_per_line = ch * w
         
         q_image = QImage(display_result.data, w, h, bytes_per_line, QImage.Format_RGB888)
-        q_image = q_image.copy()
+        self.current_pixmap = QPixmap.fromImage(q_image.copy())
         
-        self.setPixmap(QPixmap.fromImage(q_image))
+        print(f"生成 pixmap 成功: {self.current_pixmap.width()} x {self.current_pixmap.height()}")
         
+        self.update()
         self.image_updated.emit()
+        print("update_display: 完成")
+    
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        
+        bg_color = QColor(43, 43, 43)
+        painter.fillRect(self.rect(), bg_color)
+        
+        if self.current_pixmap and not self.current_pixmap.isNull():
+            x = self.offset.x()
+            y = self.offset.y()
+            painter.drawPixmap(x, y, self.current_pixmap)
+        else:
+            painter.setPen(QColor(150, 150, 150))
+            font = QFont("Arial", 14)
+            painter.setFont(font)
+            painter.drawText(self.rect(), Qt.AlignCenter, "请点击左侧 \"打开照片\" 按钮\n选择一张人像照片")
+    
+    def showEvent(self, event):
+        super().showEvent(event)
+        if self.original_image is not None:
+            self.update_display()
+    
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        if self.original_image is not None:
+            self.update_display()
     
     def apply_mask(self):
         if self.original_image is None or self.mask is None:
